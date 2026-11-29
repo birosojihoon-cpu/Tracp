@@ -1040,18 +1040,45 @@ function showInvTip(i){
   const it=loot[i];
   const info=itemInfoText(it);
   invSel=i;
-  let html='<span class="tag">'+info.kind+'</span><b>'+it.name+'</b> ×'+(it.count||1)+'<br>'+info.how;
+  let h='<span class="tag">'+info.kind+'</span><b>'+it.name+'</b> ×'+(it.count||1)+'<br>'+info.how;
   if(info.canUse){
     const label=info.action==='equip'?'장착하기':'사용하기';
-    html+='<div class="actions"><button type="button" class="use" data-act="use">'+label+'</button><button type="button" data-act="cancel">닫기</button></div>';
+    h+='<div class="actions"><button type="button" class="use" data-act="use">'+label+'</button><button type="button" data-act="cancel">닫기</button></div>';
   }
-  tip.innerHTML=html;
+  const related=(typeof RECIPES!=='undefined'?RECIPES:[]).filter(r=>r.need && Object.prototype.hasOwnProperty.call(r.need, it.name));
+  if(related.length){
+    h+='<div style="margin-top:8px;font-size:12px;color:#cbb896">제작 가능</div>';
+    related.forEach((r,ri)=>{
+      const jobOk=!(r.classOnly && player && r.classOnly!==player.type);
+      const ok=canCraft(r) && jobOk;
+      const needStr=Object.keys(r.need).map(k=>k+'×'+r.need[k]).join(', ');
+      h+='<div style="margin-top:4px;padding:6px;background:#2a2418;border-radius:8px;border:1px solid '+(ok?'#8a7040':'#555')+'">';
+      h+='<div style="font-weight:700;color:#ffe8a0">'+(r.icon||'⚒️')+' '+r.name+'</div>';
+      h+='<div style="font-size:11px;color:#aaa">'+needStr+'</div>';
+      h+='<div style="font-size:11px;color:#cbb896">'+(r.desc||'')+'</div>';
+      if(ok) h+='<button type="button" data-craft="'+ri+'" style="margin-top:4px;padding:4px 10px;background:#5a4020;color:#fff;border:1px solid #c9a227;border-radius:6px;cursor:pointer">만들기</button>';
+      else h+='<div style="font-size:11px;color:#f88;margin-top:2px">'+(jobOk?'재료 부족':'직업 전용')+'</div>';
+      h+='</div>';
+    });
+  }
+  tip.innerHTML=h;
   const useBtn=tip.querySelector('[data-act="use"]');
   if(useBtn) useBtn.onclick=()=>consumeItemByIndex(i);
   const cBtn=tip.querySelector('[data-act="cancel"]');
-  if(cBtn) cBtn.onclick=()=>{ tip.innerHTML='아이템을 누르면 설명이 표시됩니다.'; invSel=-1; renderInv(); };
+  if(cBtn) cBtn.onclick=()=>{ tip.innerHTML='아이템을 누르면 설명·제작이 표시됩니다.'; invSel=-1; renderInv(); };
+  tip.querySelectorAll('[data-craft]').forEach(btn=>{
+    btn.onclick=()=>{
+      const r=related[+btn.getAttribute('data-craft')];
+      if(r && doCraft(r)){
+        if(status) status.textContent=r.name+' 제작 완료!';
+        renderInv();
+        if(loot[i]) showInvTip(i); else { tip.innerHTML='제작 완료'; invSel=-1; }
+      }
+    };
+  });
   renderInv();
 }
+
 function consumeItemByIndex(i){
   if(i<0||i>=loot.length||!player) return;
   const it=loot[i];
@@ -1616,14 +1643,50 @@ spawnT+=dt;
   }
 if(isHost && !(ultMode && player && player.ultFullFreeze))for(let m of enemies){
   if(m.rootT>0){ m.rootT-=dt; m.moving=false; m.walkFrame=0; }
+  else if(m.type==='slime'){
+    // 용암 슬라임: 점프 이동 + GIF 재생
+    const spdMul=(ultMode && !(player&&player.ultFullFreeze))?0.35:1;
+    m.jumpT=(m.jumpT||0)+dt;
+    if(!m.jumping){
+      m.moving=false;
+      // 착지 대기 후 점프
+      if(m.jumpT>0.28/spdMul){
+        m.jumping=true; m.jumpT=0;
+        m.jumpFromX=m.x; m.jumpFromY=m.y;
+        let d=Math.hypot(player.x-m.x,player.y-m.y)||1;
+        const hop=Math.min(110, 50+d*0.35)*spdMul;
+        m.jumpToX=m.x+(player.x-m.x)/d*hop;
+        m.jumpToY=m.y+(player.y-m.y)/d*hop;
+      }
+    } else {
+      m.moving=true;
+      const dur=0.42;
+      const t=Math.min(1, m.jumpT/dur);
+      const arc=Math.sin(t*Math.PI)*48;
+      m.x=m.jumpFromX+(m.jumpToX-m.jumpFromX)*t;
+      m.y=m.jumpFromY+(m.jumpToY-m.jumpFromY)*t - arc;
+      // GIF 프레임
+      m.walkT=(m.walkT||0)+dt;
+      if(m.walkT>0.07){
+        m.walkT=0;
+        const n=(walkImgs.slime||[]).length||1;
+        m.walkFrame=((m.walkFrame||0)+1)%n;
+      }
+      if(t>=1){ m.jumping=false; m.jumpT=0; m.y=m.jumpToY; }
+    }
+    let d=Math.hypot(player.x-m.x,player.y-m.y)||1;
+    if(d<36&&Math.random()<dt*1.6){if((player.inv||0)<=0){
+      player.hp-=applyIncomingDamage(m.atk||3);player.hurtT=.2;
+    };}
+  }
   else {
     let d=Math.hypot(player.x-m.x,player.y-m.y)||1;
     const spdMul=(ultMode && !(player&&player.ultFullFreeze))?0.28:1;
     m.x+=(player.x-m.x)/d*m.speed*58*spdMul*dt;m.y+=(player.y-m.y)/d*m.speed*58*spdMul*dt;
     m.moving=true;m.walkT=(m.walkT||0)+dt;
-    if(m.walkT>(m.type==='slime'?0.08:0.12)){m.walkT=0;m.walkFrame=((m.walkFrame||0)+1)%((walkImgs[m.type]||(m.type==='slime'?walkImgs.slime||walkImgs.greenslime:null)||walkImgs.wolf||[]).length||1);}
+    if(m.walkT>0.12){m.walkT=0;m.walkFrame=((m.walkFrame||0)+1)%((walkImgs[m.type]||walkImgs.wolf||[]).length||1);}
     if(d<34&&Math.random()<dt*1.8){if((player.inv||0)<=0){
-      const atk=m.atk||(m.type==='wolf'?7:m.type==='mushroom'?4:(m.type==='slime'||m.type==='greenslime')?3:3);
+      const atk=m.atk||(m.type==='wolf'?7:m.type==='mushroom'?4:(m.type==='greenslime')?3:3);
       player.hp-=applyIncomingDamage(atk);player.hurtT=.2;
     };}
   }
